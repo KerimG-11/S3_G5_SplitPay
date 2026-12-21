@@ -1,0 +1,1 @@
+# Standart Python kütüphaneleri kullanılmıştır (tkinter, sqlite3, abc, datetime).
