@@ -157,3 +157,124 @@ class HarcamaGrubu(TemelVarlik):
 
     def dogrula(self):
         return bool(self._baslik)
+
+
+class HarcamaKaydi(TemelVarlik):
+    """Harcama kaydı: tutar, çoklu ödeyen ve kişi bazlı paylar.
+
+    amount_cents  : harcamanın girildiği para birimindeki tutar (kuruş)
+    rate          : harcama para birimi -> grup para birimi kuru
+    payments/shares: {user_id: grup para biriminde kuruş}; ikisinin toplamı da total_cents olmalı.
+    """
+
+    def __init__(self, grup_id, aciklama, tutar_kurus, odeyen_tutarlari=None, paylar=None,
+                 paylasim_turu="equal", kategori="Genel", para_birimi="TRY", kur=1.0,
+                 not_metni="", harcama_tarihi=None, tekrar="", kimlik=None, olusturma_zamani=None):
+        super().__init__(kimlik=kimlik, olusturma_zamani=olusturma_zamani)
+        self._aciklama = ""
+        self._tutar_kurus = 0
+        self.grup_id = grup_id
+        self.aciklama = aciklama
+        self.tutar_kurus = tutar_kurus
+        self.para_birimi = para_birimi
+        self.kur = kur
+        self.odeyen_tutarlari = dict(odeyen_tutarlari or {})
+        self.paylar = dict(paylar or {})
+        self.paylasim_turu = paylasim_turu
+        self.kategori = kategori
+        self.not_metni = (not_metni or "").strip()
+        self.harcama_tarihi = harcama_tarihi or date.today().isoformat()
+        self.tekrar = tekrar or ""
+
+    @property
+    def aciklama(self):
+        return self._aciklama
+
+    @aciklama.setter
+    def aciklama(self, value):
+        value = " ".join((value or "").split())
+        if not value:
+            raise ValueError("Harcama açıklaması boş bırakılamaz.")
+        if len(value) > 120:
+            raise ValueError("Açıklama en fazla 120 karakter olabilir.")
+        self._aciklama = value
+
+    @property
+    def tutar_kurus(self):
+        return self._tutar_kurus
+
+    @tutar_kurus.setter
+    def tutar_kurus(self, value):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("Tutar kuruş cinsinden tam sayı olmalıdır.")
+        if value <= 0:
+            raise ValueError("Harcama tutarı sıfırdan büyük olmalıdır.")
+        if value > 10**11:
+            raise ValueError("Harcama tutarı çok büyük.")
+        self._tutar_kurus = value
+
+    @property
+    def toplam_kurus(self):
+        """Grup para biriminde toplam."""
+        return int(round(self._tutar_kurus * float(self.kur)))
+
+    def denetle(self):
+        """Tüm iş kurallarını denetler; ihlalde ValueError fırlatır."""
+        if self.para_birimi not in PARA_BIRIMLERI:
+            raise ValueError("Desteklenmeyen para birimi.")
+        if not (float(self.kur) > 0) or float(self.kur) == float("inf"):
+            raise ValueError("Kur sıfırdan büyük bir sayı olmalıdır.")
+        if self.paylasim_turu not in PAYLASTIRMA_TURLERI:
+            raise ValueError("Geçersiz paylaştırma türü.")
+        if self.kategori not in KATEGORILER:
+            raise ValueError("Geçersiz kategori.")
+        if self.tekrar not in TEKRAR_SEKILLERI:
+            raise ValueError("Geçersiz tekrar seçeneği.")
+        try:
+            date.fromisoformat(self.harcama_tarihi)
+        except (TypeError, ValueError):
+            raise ValueError("Tarih YYYY-AA-GG biçiminde olmalıdır.")
+        if not self.odeyen_tutarlari or sum(self.odeyen_tutarlari.values()) != self.toplam_kurus:
+            raise ValueError("Ödeyenlerin toplamı harcama tutarına eşit olmalıdır.")
+        if not self.paylar or sum(self.paylar.values()) != self.toplam_kurus:
+            raise ValueError("Payların toplamı harcama tutarına eşit olmalıdır.")
+        if any(v < 0 for v in self.odeyen_tutarlari.values()) or any(v < 0 for v in self.paylar.values()):
+            raise ValueError("Ödeme ve pay tutarları negatif olamaz.")
+        return True
+
+    def dogrula(self):
+        try:
+            return self.denetle()
+        except ValueError:
+            return False
+
+
+class OdemeKaydi(TemelVarlik):
+    """Üyeler arası ödeme (borç kapatma) kaydı."""
+
+    def __init__(self, grup_id, gonderen_kullanici_id, alan_kullanici_id, tutar_kurus, not_metni="",
+                 odeme_tarihi=None, kimlik=None, olusturma_zamani=None):
+        super().__init__(kimlik=kimlik, olusturma_zamani=olusturma_zamani)
+        self.grup_id = grup_id
+        self.gonderen_kullanici_id = gonderen_kullanici_id
+        self.alan_kullanici_id = alan_kullanici_id
+        self.tutar_kurus = tutar_kurus
+        self.not_metni = (not_metni or "").strip()
+        self.odeme_tarihi = odeme_tarihi or date.today().isoformat()
+
+    def denetle(self):
+        if self.gonderen_kullanici_id == self.alan_kullanici_id:
+            raise ValueError("Gönderen ve alan üye aynı kişi olamaz.")
+        if isinstance(self.tutar_kurus, bool) or not isinstance(self.tutar_kurus, int) or self.tutar_kurus <= 0:
+            raise ValueError("Ödeme tutarı sıfırdan büyük olmalıdır.")
+        try:
+            date.fromisoformat(self.odeme_tarihi)
+        except (TypeError, ValueError):
+            raise ValueError("Tarih YYYY-AA-GG biçiminde olmalıdır.")
+        return True
+
+    def dogrula(self):
+        try:
+            return self.denetle()
+        except ValueError:
+            return False
